@@ -68,12 +68,12 @@ func TestProcessNextEventExtendsAndResolvesOpenIncident(t *testing.T) {
 	labels := []byte(`{"grafana_fingerprint":"fp-1"}`)
 	mock.ExpectBegin()
 	mock.ExpectQuery("(?s)SELECT e.id.*FOR UPDATE SKIP LOCKED.*LIMIT 1").
-		WillReturnRows(sqlmock.NewRows(eventColumns()).AddRow("evt_1", "grafana", "", "alert", base, "api", "prod", "high", "API latency", "resolved", labels))
+		WillReturnRows(sqlmock.NewRows(eventColumns()).AddRow("evt_1", "grafana", "", "alert", base, "api", "prod", "high", "API latency", "resolved", "", "", "", "", "", labels))
 	mock.ExpectQuery("(?s)SELECT id, status, severity, COALESCE.*FROM incidents.*FOR UPDATE").
 		WithArgs("prod", "fp:fp-1").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "status", "severity", "affected_services"}).AddRow("inc_1", "open", "warning", `{"api"}`))
-	mock.ExpectExec("(?s)UPDATE incidents SET status = \\$1, last_event_at = GREATEST.*WHERE id = \\$6").
-		WithArgs("resolved", base, "high", `{"api"}`, base, "inc_1").
+	mock.ExpectExec("(?s)UPDATE incidents SET status = \\$1, last_event_at = GREATEST.*WHERE id = \\$12").
+		WithArgs("resolved", base, "high", `{"api"}`, "", "", "", "", "", sqlmock.AnyArg(), base, "inc_1").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO incident_events").
 		WithArgs("inc_1", "evt_1", "resolution_of_open_incident", 1, base).
@@ -103,12 +103,12 @@ func TestProcessNextEventCreatesIncidentAndOutbox(t *testing.T) {
 	base := time.Date(2026, 8, 19, 10, 0, 0, 0, time.UTC)
 	mock.ExpectBegin()
 	mock.ExpectQuery("(?s)SELECT e.id.*FOR UPDATE SKIP LOCKED.*LIMIT 1").
-		WillReturnRows(sqlmock.NewRows(eventColumns()).AddRow("evt_2", "prometheus", "", "alert", base, "db", "prod", "critical", "DB down", "firing", []byte(`{}`)))
+		WillReturnRows(sqlmock.NewRows(eventColumns()).AddRow("evt_2", "prometheus", "", "alert", base, "db", "prod", "critical", "DB down", "firing", "", "", "", "", "", []byte(`{}`)))
 	mock.ExpectQuery("(?s)SELECT id, status, severity, COALESCE.*FROM incidents.*FOR UPDATE").
 		WithArgs("prod", "cond:db|db down").
 		WillReturnError(sql.ErrNoRows)
 	mock.ExpectExec("INSERT INTO incidents").
-		WithArgs("inc_new", "DB down", "cond:db|db down", base, "critical", "prod", sqlmock.AnyArg(), correlationPolicy, correlationVersion, base).
+		WithArgs("inc_new", "DB down", "cond:db|db down", base, "critical", "prod", sqlmock.AnyArg(), correlationPolicy, correlationVersion, "", "", "", "", "", sqlmock.AnyArg(), base).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO incident_events").
 		WithArgs("inc_new", "evt_2", "new_incident", 1, base).
@@ -151,7 +151,7 @@ func TestResolutionWithoutOpenIncidentCreatesNoIncident(t *testing.T) {
 	labels := []byte(`{"grafana_fingerprint":"fp-orphan"}`)
 	mock.ExpectBegin()
 	mock.ExpectQuery("(?s)SELECT e.id.*FOR UPDATE SKIP LOCKED.*LIMIT 1").
-		WillReturnRows(sqlmock.NewRows(eventColumns()).AddRow("evt_9", "grafana", "", "alert", base, "api", "prod", "high", "API latency", "resolved", labels))
+		WillReturnRows(sqlmock.NewRows(eventColumns()).AddRow("evt_9", "grafana", "", "alert", base, "api", "prod", "high", "API latency", "resolved", "", "", "", "", "", labels))
 	mock.ExpectQuery("(?s)SELECT id, status, severity, COALESCE.*FROM incidents.*FOR UPDATE").
 		WithArgs("prod", "fp:fp-orphan").
 		WillReturnError(sql.ErrNoRows)
@@ -184,12 +184,12 @@ func TestExtendingAnIncidentDoesNotRewriteItsIdentity(t *testing.T) {
 	base := time.Date(2026, 8, 19, 10, 0, 0, 0, time.UTC)
 	mock.ExpectBegin()
 	mock.ExpectQuery("(?s)SELECT e.id.*FOR UPDATE SKIP LOCKED.*LIMIT 1").
-		WillReturnRows(sqlmock.NewRows(eventColumns()).AddRow("evt_3", "prometheus", "", "alert", base, "db", "prod", "high", "DB slow", "firing", []byte(`{}`)))
+		WillReturnRows(sqlmock.NewRows(eventColumns()).AddRow("evt_3", "prometheus", "", "alert", base, "db", "prod", "high", "DB slow", "firing", "", "", "", "", "", []byte(`{}`)))
 	mock.ExpectQuery("(?s)SELECT id, status, severity, COALESCE.*FROM incidents.*FOR UPDATE").
 		WithArgs("prod", "cond:db|db slow").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "status", "severity", "affected_services"}).AddRow("inc_1", "investigating", "warning", `{"db"}`))
-	mock.ExpectExec("(?s)UPDATE incidents SET status = \\$1, last_event_at = GREATEST.*WHERE id = \\$6").
-		WithArgs("investigating", base, "high", `{"db"}`, base, "inc_1").
+	mock.ExpectExec("(?s)UPDATE incidents SET status = \\$1, last_event_at = GREATEST.*WHERE id = \\$12").
+		WithArgs("investigating", base, "high", `{"db"}`, "", "", "", "", "", sqlmock.AnyArg(), base, "inc_1").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO incident_events").
 		WithArgs("inc_1", "evt_3", "same_condition", 1, base).
@@ -222,7 +222,7 @@ func TestProcessNextEventRollsBackWhenOutboxInsertFails(t *testing.T) {
 	base := time.Date(2026, 8, 19, 10, 0, 0, 0, time.UTC)
 	mock.ExpectBegin()
 	mock.ExpectQuery("(?s)SELECT e.id.*FOR UPDATE SKIP LOCKED.*LIMIT 1").
-		WillReturnRows(sqlmock.NewRows(eventColumns()).AddRow("evt_4", "prometheus", "", "alert", base, "db", "prod", "high", "DB slow", "firing", []byte(`{}`)))
+		WillReturnRows(sqlmock.NewRows(eventColumns()).AddRow("evt_4", "prometheus", "", "alert", base, "db", "prod", "high", "DB slow", "firing", "", "", "", "", "", []byte(`{}`)))
 	mock.ExpectQuery("(?s)SELECT id, status, severity, COALESCE.*FROM incidents.*FOR UPDATE").
 		WillReturnError(sql.ErrNoRows)
 	mock.ExpectExec("INSERT INTO incidents").WillReturnResult(sqlmock.NewResult(0, 1))
@@ -281,7 +281,7 @@ func TestClaimNoEventCommitsEmptyTransaction(t *testing.T) {
 }
 
 func eventColumns() []string {
-	return []string{"id", "source", "source_event_id", "type", "occurred_at", "service", "environment", "severity", "title", "status", "labels"}
+	return []string{"id", "source", "source_event_id", "type", "occurred_at", "service", "environment", "severity", "title", "status", "alert_summary", "alert_description", "alert_value", "alert_source_url", "alert_silence_url", "labels"}
 }
 
 func TestInitialAffectedServices(t *testing.T) {
@@ -369,13 +369,13 @@ func TestProcessNextEventSteadyStateScrapeThrottlesOutbox(t *testing.T) {
 	labels := []byte(`{"grafana_fingerprint":"fp-steady"}`)
 	mock.ExpectBegin()
 	mock.ExpectQuery("(?s)SELECT e.id.*FOR UPDATE SKIP LOCKED.*LIMIT 1").
-		WillReturnRows(sqlmock.NewRows(eventColumns()).AddRow("evt_steady", "grafana", "", "alert", base, "api", "prod", "critical", "API latency", "firing", labels))
+		WillReturnRows(sqlmock.NewRows(eventColumns()).AddRow("evt_steady", "grafana", "", "alert", base, "api", "prod", "critical", "API latency", "firing", "", "", "", "", "", labels))
 	mock.ExpectQuery("(?s)SELECT id, status, severity, COALESCE.*FROM incidents.*FOR UPDATE").
 		WithArgs("prod", "fp:fp-steady").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "status", "severity", "affected_services"}).AddRow("inc_steady", "investigating", "critical", `{"api"}`))
 	// Updates incident with same severity and merged services
-	mock.ExpectExec("(?s)UPDATE incidents SET status = \\$1, last_event_at = GREATEST.*WHERE id = \\$6").
-		WithArgs("investigating", base, "critical", `{"api"}`, base, "inc_steady").
+	mock.ExpectExec("(?s)UPDATE incidents SET status = \\$1, last_event_at = GREATEST.*WHERE id = \\$12").
+		WithArgs("investigating", base, "critical", `{"api"}`, "", "", "", "", "", sqlmock.AnyArg(), base, "inc_steady").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO incident_events").
 		WithArgs("inc_steady", "evt_steady", "same_condition", 1, base).
@@ -407,13 +407,13 @@ func TestProcessNextEventSeverityEscalationTriggersOutbox(t *testing.T) {
 	labels := []byte(`{"grafana_fingerprint":"fp-escalate"}`)
 	mock.ExpectBegin()
 	mock.ExpectQuery("(?s)SELECT e.id.*FOR UPDATE SKIP LOCKED.*LIMIT 1").
-		WillReturnRows(sqlmock.NewRows(eventColumns()).AddRow("evt_esc", "grafana", "", "alert", base, "api", "prod", "critical", "API latency", "firing", labels))
+		WillReturnRows(sqlmock.NewRows(eventColumns()).AddRow("evt_esc", "grafana", "", "alert", base, "api", "prod", "critical", "API latency", "firing", "", "", "", "", "", labels))
 	mock.ExpectQuery("(?s)SELECT id, status, severity, COALESCE.*FROM incidents.*FOR UPDATE").
 		WithArgs("prod", "fp:fp-escalate").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "status", "severity", "affected_services"}).AddRow("inc_esc", "investigating", "warning", `{"api"}`))
 	// Updates incident with escalated severity (warning -> critical)
-	mock.ExpectExec("(?s)UPDATE incidents SET status = \\$1, last_event_at = GREATEST.*WHERE id = \\$6").
-		WithArgs("investigating", base, "critical", `{"api"}`, base, "inc_esc").
+	mock.ExpectExec("(?s)UPDATE incidents SET status = \\$1, last_event_at = GREATEST.*WHERE id = \\$12").
+		WithArgs("investigating", base, "critical", `{"api"}`, "", "", "", "", "", sqlmock.AnyArg(), base, "inc_esc").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO incident_events").
 		WithArgs("inc_esc", "evt_esc", "same_condition", 1, base).
@@ -449,7 +449,7 @@ func TestProcessNextEventFlappingCooldownReopensResolvedIncident(t *testing.T) {
 	labels := []byte(`{"grafana_fingerprint":"fp-flap"}`)
 	mock.ExpectBegin()
 	mock.ExpectQuery("(?s)SELECT e.id.*FOR UPDATE SKIP LOCKED.*LIMIT 1").
-		WillReturnRows(sqlmock.NewRows(eventColumns()).AddRow("evt_flap", "grafana", "", "alert", base, "cadvisor", "prod", "critical", "Target Down", "firing", labels))
+		WillReturnRows(sqlmock.NewRows(eventColumns()).AddRow("evt_flap", "grafana", "", "alert", base, "cadvisor", "prod", "critical", "Target Down", "firing", "", "", "", "", "", labels))
 	// 1. Open incident query returns nothing
 	mock.ExpectQuery("(?s)SELECT id, status, severity, COALESCE.*FROM incidents.*status IN \\('open', 'investigating'\\).*FOR UPDATE").
 		WithArgs("prod", "fp:fp-flap").
@@ -461,8 +461,8 @@ func TestProcessNextEventFlappingCooldownReopensResolvedIncident(t *testing.T) {
 		WithArgs("prod", "fp:fp-flap", cutoff).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "status", "severity", "affected_services"}).AddRow("inc_flap", "resolved", "critical", `{"cadvisor"}`))
 	// 3. Incident is re-opened: status -> 'open', resolved_at -> NULL
-	mock.ExpectExec("(?s)UPDATE incidents SET status = \\$1, last_event_at = GREATEST.*WHERE id = \\$6").
-		WithArgs("open", base, "critical", `{"cadvisor"}`, base, "inc_flap").
+	mock.ExpectExec("(?s)UPDATE incidents SET status = \\$1, last_event_at = GREATEST.*WHERE id = \\$12").
+		WithArgs("open", base, "critical", `{"cadvisor"}`, "", "", "", "", "", sqlmock.AnyArg(), base, "inc_flap").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	// 4. Incident event recorded with reason 'flapping_reopened'
 	mock.ExpectExec("INSERT INTO incident_events").
@@ -505,7 +505,7 @@ func TestProcessNextEventFlappingCooldownExpiredCreatesNewIncident(t *testing.T)
 	labels := []byte(`{"grafana_fingerprint":"fp-expired"}`)
 	mock.ExpectBegin()
 	mock.ExpectQuery("(?s)SELECT e.id.*FOR UPDATE SKIP LOCKED.*LIMIT 1").
-		WillReturnRows(sqlmock.NewRows(eventColumns()).AddRow("evt_exp", "grafana", "", "alert", base, "cadvisor", "prod", "critical", "Target Down", "firing", labels))
+		WillReturnRows(sqlmock.NewRows(eventColumns()).AddRow("evt_exp", "grafana", "", "alert", base, "cadvisor", "prod", "critical", "Target Down", "firing", "", "", "", "", "", labels))
 	// 1. Open incident query returns nothing
 	mock.ExpectQuery("(?s)SELECT id, status, severity, COALESCE.*FROM incidents.*status IN \\('open', 'investigating'\\).*FOR UPDATE").
 		WithArgs("prod", "fp:fp-expired").
@@ -517,7 +517,7 @@ func TestProcessNextEventFlappingCooldownExpiredCreatesNewIncident(t *testing.T)
 		WillReturnError(sql.ErrNoRows)
 	// 3. New incident is created
 	mock.ExpectExec("INSERT INTO incidents").
-		WithArgs("inc_new", "Target Down", "fp:fp-expired", base, "critical", "prod", sqlmock.AnyArg(), correlationPolicy, correlationVersion, base).
+		WithArgs("inc_new", "Target Down", "fp:fp-expired", base, "critical", "prod", sqlmock.AnyArg(), correlationPolicy, correlationVersion, "", "", "", "", "", sqlmock.AnyArg(), base).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO incident_events").
 		WithArgs("inc_new", "evt_exp", "new_incident", 1, base).

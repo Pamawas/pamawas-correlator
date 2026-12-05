@@ -479,8 +479,8 @@ func (c *Correlator) processNextEvent(ctx context.Context) (processed, created b
 func fetchPendingEvent(ctx context.Context, tx *sql.Tx) (models.Event, error) {
 	var event models.Event
 	var labels []byte
-	row := tx.QueryRowContext(ctx, `SELECT e.id, e.source, COALESCE(e.source_event_id, ''), e.type, e.occurred_at, COALESCE(e.service, ''), e.environment, e.severity, e.title, e.status, e.labels FROM events e WHERE NOT EXISTS (SELECT 1 FROM correlation_decisions cd WHERE cd.event_id = e.id AND cd.policy_version = $1) ORDER BY e.occurred_at, e.id FOR UPDATE SKIP LOCKED LIMIT 1`, correlationVersion)
-	if err := row.Scan(&event.ID, &event.Source, &event.SourceEventID, &event.Type, &event.Timestamp, &event.Service, &event.Environment, &event.Severity, &event.Title, &event.Status, &labels); err != nil {
+	row := tx.QueryRowContext(ctx, `SELECT e.id, e.source, COALESCE(e.source_event_id, ''), e.type, e.occurred_at, COALESCE(e.service, ''), e.environment, e.severity, e.title, e.status, e.alert_summary, e.alert_description, e.alert_value, e.alert_source_url, e.alert_silence_url, e.labels FROM events e WHERE NOT EXISTS (SELECT 1 FROM correlation_decisions cd WHERE cd.event_id = e.id AND cd.policy_version = $1) ORDER BY e.occurred_at, e.id FOR UPDATE SKIP LOCKED LIMIT 1`, correlationVersion)
+	if err := row.Scan(&event.ID, &event.Source, &event.SourceEventID, &event.Type, &event.Timestamp, &event.Service, &event.Environment, &event.Severity, &event.Title, &event.Status, &event.AlertSummary, &event.AlertDescription, &event.AlertValue, &event.AlertSourceURL, &event.AlertSilenceURL, &labels); err != nil {
 		return event, err
 	}
 	if err := json.Unmarshal(labels, &event.Labels); err != nil {
@@ -604,13 +604,21 @@ func (c *Correlator) applyIncidentMutation(ctx context.Context, tx *sql.Tx, even
 		severityEscalated = severityRank(event.Severity) > severityRank(candidate.Severity)
 	}
 
+	alertLabelsJSON, err := json.Marshal(event.Labels)
+	if err != nil {
+		return "", "", false, false, fmt.Errorf("marshal alert labels: %w", err)
+	}
+	if len(alertLabelsJSON) == 0 || string(alertLabelsJSON) == "null" {
+		alertLabelsJSON = []byte("{}")
+	}
+
 	if !matched {
 		incidentID := c.newIncidentID(event.Timestamp)
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO incidents
-				(id,title,identity_key,status,started_at,last_event_at,resolved_at,severity,environment,affected_services,correlation_policy,correlation_version,created_at,updated_at)
-			VALUES ($1,$2,$3,'open',$4,$4,NULL,$5,$6,$7,$8,$9,$10,$10)
-		`, incidentID, incidentTitle(event), identity, event.Timestamp, event.Severity, event.Environment, pq.Array(initialAffectedServices(event)), correlationPolicy, correlationVersion, now)
+				(id,title,identity_key,status,started_at,last_event_at,resolved_at,severity,environment,affected_services,correlation_policy,correlation_version,alert_summary,alert_description,alert_value,alert_source_url,alert_silence_url,alert_labels,created_at,updated_at)
+			VALUES ($1,$2,$3,'open',$4,$4,NULL,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16)
+		`, incidentID, incidentTitle(event), identity, event.Timestamp, event.Severity, event.Environment, pq.Array(initialAffectedServices(event)), correlationPolicy, correlationVersion, event.AlertSummary, event.AlertDescription, event.AlertValue, event.AlertSourceURL, event.AlertSilenceURL, alertLabelsJSON, now)
 		if err != nil {
 			return "", "", false, false, err
 		}
@@ -628,16 +636,23 @@ func (c *Correlator) applyIncidentMutation(ctx context.Context, tx *sql.Tx, even
 	mergedServices := mergeAffectedServices(candidate.AffectedServices, initialAffectedServices(event))
 	escalatedSeverity := maxSeverity(candidate.Severity, event.Severity)
 
-	_, err := tx.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		UPDATE incidents
 		SET status = $1,
 		    last_event_at = GREATEST(last_event_at, $2),
 		    resolved_at = CASE WHEN $1 = 'resolved' THEN GREATEST(COALESCE(resolved_at, $2), $2) ELSE NULL END,
 		    severity = $3,
 		    affected_services = $4,
-		    updated_at = $5
-		WHERE id = $6
-	`, status, event.Timestamp, escalatedSeverity, pq.Array(mergedServices), now, incidentID)
+		    alert_summary = COALESCE(NULLIF($5, ''), alert_summary),
+		    alert_description = COALESCE(NULLIF($6, ''), alert_description),
+		    alert_value = COALESCE(NULLIF($7, ''), alert_value),
+		    alert_source_url = COALESCE(NULLIF($8, ''), alert_source_url),
+		    alert_silence_url = COALESCE(NULLIF($9, ''), alert_silence_url),
+		    alert_labels = CASE WHEN alert_labels = '{}'::jsonb THEN $10::jsonb ELSE alert_labels END,
+		    updated_at = $11
+		WHERE id = $12
+	`, status, event.Timestamp, escalatedSeverity, pq.Array(mergedServices),
+		event.AlertSummary, event.AlertDescription, event.AlertValue, event.AlertSourceURL, event.AlertSilenceURL, alertLabelsJSON, now, incidentID)
 	if err != nil {
 		return "", "", false, false, err
 	}

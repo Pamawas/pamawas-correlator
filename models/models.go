@@ -6,17 +6,24 @@ import (
 
 // Event represents the normalized event from the database
 type Event struct {
-	ID            string            `json:"id"`
-	Source        string            `json:"source"`
-	SourceEventID string            `json:"source_event_id,omitempty"`
-	Type          string            `json:"type"`
-	Timestamp     time.Time         `json:"occurred_at"`
-	Service       string            `json:"service,omitempty"`
-	Environment   string            `json:"environment"`
-	Severity      string            `json:"severity"`
-	Title         string            `json:"title"`
-	Status        string            `json:"status"`
-	Labels        map[string]string `json:"labels"`
+	ID            string    `json:"id"`
+	Source        string    `json:"source"`
+	SourceEventID string    `json:"source_event_id,omitempty"`
+	Type          string    `json:"type"`
+	Timestamp     time.Time `json:"occurred_at"`
+	Service       string    `json:"service,omitempty"`
+	Environment   string    `json:"environment"`
+	Severity      string    `json:"severity"`
+	Title         string    `json:"title"`
+	Status        string    `json:"status"`
+	// AlertSummary, AlertDescription and AlertValue are the source alert's
+	// annotations: what the rule observed, not just its name.
+	AlertSummary     string            `json:"alert_summary,omitempty"`
+	AlertDescription string            `json:"alert_description,omitempty"`
+	AlertValue       string            `json:"alert_value,omitempty"`
+	AlertSourceURL   string            `json:"alert_source_url,omitempty"`
+	AlertSilenceURL  string            `json:"alert_silence_url,omitempty"`
+	Labels           map[string]string `json:"labels"`
 }
 
 // Incident represents a correlated group of events
