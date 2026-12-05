@@ -614,7 +614,7 @@ func (c *Correlator) applyIncidentMutation(ctx context.Context, tx *sql.Tx, even
 
 	if !matched {
 		incidentID := c.newIncidentID(event.Timestamp)
-		_, err := tx.ExecContext(ctx, `
+		_, err = tx.ExecContext(ctx, `
 			INSERT INTO incidents
 				(id,title,identity_key,status,started_at,last_event_at,resolved_at,severity,environment,affected_services,correlation_policy,correlation_version,alert_summary,alert_description,alert_value,alert_source_url,alert_silence_url,alert_labels,created_at,updated_at)
 			VALUES ($1,$2,$3,'open',$4,$4,NULL,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16)
