@@ -103,12 +103,16 @@ func TestProcessNextEventCreatesIncidentAndOutbox(t *testing.T) {
 	base := time.Date(2026, 8, 19, 10, 0, 0, 0, time.UTC)
 	mock.ExpectBegin()
 	mock.ExpectQuery("(?s)SELECT e.id.*FOR UPDATE SKIP LOCKED.*LIMIT 1").
-		WillReturnRows(sqlmock.NewRows(eventColumns()).AddRow("evt_2", "prometheus", "", "alert", base, "db", "prod", "critical", "DB down", "firing", "", "", "", "", "", []byte(`{}`)))
+		WillReturnRows(sqlmock.NewRows(eventColumns()).AddRow("evt_2", "prometheus", "", "alert", base, "db", "prod", "critical", "DB down", "firing",
+			"DB down on postgres-0", "PostgreSQL is not accepting connections.", "0 connections",
+			"https://grafana.example/rule", "https://grafana.example/silence", []byte(`{"domain":"database"}`)))
 	mock.ExpectQuery("(?s)SELECT id, status, severity, COALESCE.*FROM incidents.*FOR UPDATE").
 		WithArgs("prod", "cond:db|db down").
 		WillReturnError(sql.ErrNoRows)
 	mock.ExpectExec("INSERT INTO incidents").
-		WithArgs("inc_new", "DB down", "cond:db|db down", base, "critical", "prod", sqlmock.AnyArg(), correlationPolicy, correlationVersion, "", "", "", "", "", sqlmock.AnyArg(), base).
+		WithArgs("inc_new", "DB down", "cond:db|db down", base, "critical", "prod", sqlmock.AnyArg(), correlationPolicy, correlationVersion,
+			"DB down on postgres-0", "PostgreSQL is not accepting connections.", "0 connections",
+			"https://grafana.example/rule", "https://grafana.example/silence", sqlmock.AnyArg(), base).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO incident_events").
 		WithArgs("inc_new", "evt_2", "new_incident", 1, base).
