@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/rs/zerolog/log"
 
 	"github.com/Pamawas/pamawas-correlator/models"
 )
@@ -128,11 +131,15 @@ func (t *nodeTopology) queryNode(ctx context.Context, at time.Time, metric strin
 	}
 	resp, err := t.client.Do(req)
 	if err != nil {
-		return "", errors.New("Prometheus topology request failed")
+		return "", errors.New("node topology request to Prometheus failed")
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			log.Debug().Err(closeErr).Msg("Failed to close Prometheus topology response")
+		}
+	}()
 	if resp.StatusCode != http.StatusOK {
-		return "", errors.New("Prometheus topology request returned an error status")
+		return "", fmt.Errorf("node topology request returned HTTP status %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTopologyResponse+1))
 	if err != nil || len(body) > maxTopologyResponse {

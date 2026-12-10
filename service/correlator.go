@@ -388,15 +388,14 @@ func (c *Correlator) processNextEvent(ctx context.Context) (processed, created b
 	}()
 
 	event, scanErr := fetchPendingEvent(ctx, tx)
-	if scanErr != nil {
-		if scanErr == sql.ErrNoRows {
-			commitErr := tx.Commit()
-			if commitErr != nil {
-				return false, false, commitErr
-			}
-			rollback = false
-			return false, false, nil
+	if scanErr == sql.ErrNoRows {
+		if commitErr := tx.Commit(); commitErr != nil {
+			return false, false, commitErr
 		}
+		rollback = false
+		return false, false, nil
+	}
+	if scanErr != nil {
 		return false, false, scanErr
 	}
 
@@ -451,19 +450,8 @@ func (c *Correlator) processNextEvent(ctx context.Context) (processed, created b
 		return false, false, mutationErr
 	}
 
-	_, execErr := tx.ExecContext(ctx, `INSERT INTO incident_events (incident_id,event_id,correlation_reason,policy_version,attached_at) VALUES ($1,$2,$3,$4,$5)`, incidentID, event.ID, reason, correlationVersion, now)
-	if execErr != nil {
-		return false, false, execErr
-	}
-	if node.node != "" {
-		_, execErr = tx.ExecContext(ctx, "SELECT record_incident_node_observation($1, $2, $3, $4, $5)",
-			incidentID, event.ID, node.cluster, node.node, node.source)
-		if execErr != nil {
-			return false, false, fmt.Errorf("record incident node observation: %w", execErr)
-		}
-	}
-	if err := recordCorrelationDecision(ctx, tx, event.ID, decisionForCorrelationReason(reason), incidentID, now); err != nil {
-		return false, false, err
+	if recordErr := recordIncidentEvent(ctx, tx, incidentID, event.ID, reason, node, now); recordErr != nil {
+		return false, false, recordErr
 	}
 	// Dispatch an investigation outbox request when:
 	// 1. A new incident was created (created == true)
@@ -475,7 +463,7 @@ func (c *Correlator) processNextEvent(ctx context.Context) (processed, created b
 	shouldInvestigate := (created || reason == "flapping_reopened" || severityEscalated) && reason != "resolution_of_open_incident"
 	if shouldInvestigate {
 		key := investigationRequestKey(incidentID, event.ID)
-		_, execErr = tx.ExecContext(ctx, `INSERT INTO investigation_outbox (id,incident_id,contract_version,request_key_hash,status,attempts,next_attempt_at,reason,created_at,updated_at) VALUES ($1,$2,$3,$4,'pending',0,$5,$6,$7,$7) ON CONFLICT (request_key_hash) DO NOTHING`, outboxID(key), incidentID, correlationVersion, key, now, outboxReasonIncidentCreated, now)
+		_, execErr := tx.ExecContext(ctx, `INSERT INTO investigation_outbox (id,incident_id,contract_version,request_key_hash,status,attempts,next_attempt_at,reason,created_at,updated_at) VALUES ($1,$2,$3,$4,'pending',0,$5,$6,$7,$7) ON CONFLICT (request_key_hash) DO NOTHING`, outboxID(key), incidentID, correlationVersion, key, now, outboxReasonIncidentCreated, now)
 		if execErr != nil {
 			return false, false, execErr
 		}
@@ -486,6 +474,23 @@ func (c *Correlator) processNextEvent(ctx context.Context) (processed, created b
 	}
 	rollback = false
 	return true, created, nil
+}
+
+func recordIncidentEvent(ctx context.Context, tx *sql.Tx, incidentID, eventID, reason string, node nodeObservation, now time.Time) error {
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO incident_events (incident_id, event_id, correlation_reason, policy_version, attached_at)
+		VALUES ($1, $2, $3, $4, $5)
+	`, incidentID, eventID, reason, correlationVersion, now); err != nil {
+		return err
+	}
+	if node.node != "" {
+		_, err := tx.ExecContext(ctx, "SELECT record_incident_node_observation($1, $2, $3, $4, $5)",
+			incidentID, eventID, node.cluster, node.node, node.source)
+		if err != nil {
+			return fmt.Errorf("record incident node observation: %w", err)
+		}
+	}
+	return recordCorrelationDecision(ctx, tx, eventID, decisionForCorrelationReason(reason), incidentID, now)
 }
 
 // fetchPendingEvent selects the next unprocessed event from the transaction.
