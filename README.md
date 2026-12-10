@@ -11,23 +11,36 @@
 
 Reduces alert noise by correlating related events into single incidents. Runs **before** any LLM investigation. Target: 183 raw alerts → 2 correlated incidents.
 
-## Correlation Algorithm (v1)
+## Alert lifecycle and shared-node correlation
 
-For each unassigned event, the worker claims it with `FOR UPDATE SKIP LOCKED` and evaluates candidate open incidents:
+The worker claims each event with `FOR UPDATE SKIP LOCKED` and matches its
+Grafana fingerprint in the same environment. Events without a fingerprint use
+normalized service and title. A firing event opens or extends that condition's
+incident. A recovery event resolves that condition. A new firing can reopen
+the condition during the configured flapping cooldown.
 
-1. **Candidate selection**: Only incidents in the same environment with status `open` or `investigating`.
-2. **Adjacency window**: Event `occurred_at` must be ≤ 15 minutes after `last_event_at` and ≤ 5 minutes before it (allowing bounded out-of-order delivery).
-3. **Maximum incident span**: Event must be ≤ 6 hours after `started_at`.
-4. **Scoring**:
-   - Explicit source identity (`source` + `source_event_id` lineage): **100**
-   - Same `service`: **50**
-   - Identity labels: `alert_rule` **40**, `namespace` **20**, `workload` **20**, `instance` **20**
-   - Weak labels (`environment`, `cluster`, `team`, `region`, `severity`): **0** (cannot independently join incidents)
-5. **Threshold**: Score must be ≥ 50.
-6. **Tie-break**: Highest score → most recent `last_event_at` → earliest `created_at` → lexicographically smallest incident ID.
-7. **Resolution**: A `resolved` event may resolve an incident only when it has strong source identity, or `service` plus one matching identity label. Sets `resolved_at` to event `occurred_at` (never moves it backward).
-8. **Transactional persistence**: Incident creation/update, `incident_events` membership (with `correlation_reason` and `policy_version`), and exactly one `investigation_outbox` record are committed atomically. Dispatch occurs only after commit.
-9. **If no candidate matches**: Create a new incident with status `open`, `resolved_at = NULL`, `last_event_at = started_at = event.occurred_at`.
+The worker records verified node associations in `incident_node_intervals`.
+It reads cluster and node labels from the event when present. With
+`PROMETHEUS_URL` configured, it can also query `kube_pod_info` for an exact
+cluster, namespace, and pod or `node_uname_info` for an exact node exporter
+at the firing time. A lookup with ambiguous scope leaves the node unresolved.
+
+`incident_node_correlations` shows distinct incident pairs with overlapping
+observations in the same environment, cluster, and node. Overlaps carry start
+and end timestamps and the events that established each side. Both incidents
+have independent firing and recovery states. The Investigator reads these
+links as context for checking related telemetry.
+
+Apply schema migration `003_incident_node_correlation.sql` before upgrading
+the Correlator or Investigator. Node intervals start with the first verified
+firing observation processed by the new Correlator.
+
+```sql
+SELECT related_incident_id, cluster, node, overlap_started_at, overlap_ended_at
+FROM incident_node_correlations
+WHERE incident_id = 'inc_...'
+ORDER BY overlap_started_at DESC;
+```
 
 ## Quick Start
 
@@ -48,6 +61,7 @@ curl -X POST http://localhost:8080/trigger
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `DATABASE_URL` | PostgreSQL connection string | **Required** |
+| `PROMETHEUS_URL` | Base URL for historical node topology lookups | Optional |
 | `PORT` | HTTP server port | `8080` |
 | `CORRELATION_TIME_WINDOW` | Grouping time window (e.g., 10m, 15m) | `10m` |
 | `CORRELATION_INTERVAL` | Background worker interval | `1m` |

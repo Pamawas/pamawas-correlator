@@ -2,20 +2,22 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"time"
 
 	"github.com/spf13/viper"
 )
 
 type Config struct {
-	ServiceToken string
-	DatabaseURL  string
-	Port         string
-	LogLevel     string
-	Environment  string
-	TimeWindow   time.Duration
-	Interval     time.Duration
-	Mode         string
+	ServiceToken  string
+	DatabaseURL   string
+	Port          string
+	LogLevel      string
+	Environment   string
+	TimeWindow    time.Duration
+	Interval      time.Duration
+	Mode          string
+	PrometheusURL string
 
 	// Centralized circuit-breaker + retry-budget configuration (design review P2).
 	CircuitBreakerThreshold    int
@@ -65,6 +67,9 @@ func Load() Config {
 	}
 	if err := v.BindEnv("mode", "CORRELATOR_MODE", "PAMAWAS_CORRELATOR_MODE"); err != nil {
 		panic(fmt.Sprintf("failed to bind CORRELATOR_MODE env: %v", err))
+	}
+	if err := v.BindEnv("prometheus_url", "PROMETHEUS_URL"); err != nil {
+		panic(fmt.Sprintf("failed to bind PROMETHEUS_URL env: %v", err))
 	}
 	if err := v.BindEnv("circuit_breaker_threshold", "CIRCUIT_BREAKER_THRESHOLD"); err != nil {
 		panic(fmt.Sprintf("failed to bind CIRCUIT_BREAKER_THRESHOLD env: %v", err))
@@ -131,6 +136,7 @@ func Load() Config {
 		TimeWindow:                 timeWindow,
 		Interval:                   interval,
 		Mode:                       v.GetString("mode"),
+		PrometheusURL:              v.GetString("prometheus_url"),
 		CircuitBreakerThreshold:    v.GetInt("circuit_breaker_threshold"),
 		CircuitBreakerResetTimeout: cbResetTimeout,
 		OutboxMaxAttempts:          v.GetInt("outbox_max_attempts"),
@@ -175,6 +181,13 @@ func (c Config) Validate() error {
 	}
 	if c.FlappingCooldownWindow < 0 {
 		return fmt.Errorf("flapping_cooldown_window must be non-negative")
+	}
+	if c.PrometheusURL != "" {
+		endpoint, err := url.Parse(c.PrometheusURL)
+		if err != nil || endpoint.Host == "" || endpoint.RawQuery != "" || endpoint.Fragment != "" ||
+			(endpoint.Scheme != "http" && endpoint.Scheme != "https") {
+			return fmt.Errorf("prometheus_url must be an HTTP or HTTPS base URL")
+		}
 	}
 	return nil
 }

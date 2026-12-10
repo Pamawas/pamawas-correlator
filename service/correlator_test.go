@@ -105,7 +105,7 @@ func TestProcessNextEventCreatesIncidentAndOutbox(t *testing.T) {
 	mock.ExpectQuery("(?s)SELECT e.id.*FOR UPDATE SKIP LOCKED.*LIMIT 1").
 		WillReturnRows(sqlmock.NewRows(eventColumns()).AddRow("evt_2", "prometheus", "", "alert", base, "db", "prod", "critical", "DB down", "firing",
 			"DB down on postgres-0", "PostgreSQL is not accepting connections.", "0 connections",
-			"https://grafana.example/rule", "https://grafana.example/silence", []byte(`{"domain":"database"}`)))
+			"https://grafana.example/rule", "https://grafana.example/silence", []byte(`{"domain":"database","cluster":"testing","node":"worker-2"}`)))
 	mock.ExpectQuery("(?s)SELECT id, status, severity, COALESCE.*FROM incidents.*FOR UPDATE").
 		WithArgs("prod", "cond:db|db down").
 		WillReturnError(sql.ErrNoRows)
@@ -116,6 +116,9 @@ func TestProcessNextEventCreatesIncidentAndOutbox(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO incident_events").
 		WithArgs("inc_new", "evt_2", "new_incident", 1, base).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("SELECT record_incident_node_observation").
+		WithArgs("inc_new", "evt_2", "testing", "worker-2", "alert_label").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO correlation_decisions").
 		WithArgs("evt_2", 1, "new_incident", "inc_new", base).

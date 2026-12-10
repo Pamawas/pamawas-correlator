@@ -42,6 +42,7 @@ func NewHandler(db *sql.DB, cfg config.Config, m *metrics.Metrics, investigatorU
 		CircuitBreakerReset:     cfg.CircuitBreakerResetTimeout,
 		OutboxMaxAttempts:       cfg.OutboxMaxAttempts,
 		FlappingCooldownWindow:  cfg.FlappingCooldownWindow,
+		PrometheusURL:           cfg.PrometheusURL,
 	})
 
 	return &Handler{

@@ -106,6 +106,7 @@ func main() {
 		CircuitBreakerReset:     cfg.CircuitBreakerResetTimeout,
 		OutboxMaxAttempts:       cfg.OutboxMaxAttempts,
 		FlappingCooldownWindow:  cfg.FlappingCooldownWindow,
+		PrometheusURL:           cfg.PrometheusURL,
 	})
 
 	// Initialize handlers

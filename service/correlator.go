@@ -253,6 +253,7 @@ type Correlator struct {
 	outboxMaxAttempts int
 
 	flappingCooldownWindow time.Duration
+	nodeTopology           *nodeTopology
 }
 
 // CorrelatorConfig carries the constructor parameters for NewCorrelator.
@@ -270,6 +271,7 @@ type CorrelatorConfig struct {
 	CircuitBreakerReset     time.Duration
 	OutboxMaxAttempts       int
 	FlappingCooldownWindow  time.Duration
+	PrometheusURL           string
 }
 
 func NewCorrelator(db *sql.DB, cfg CorrelatorConfig) *Correlator {
@@ -295,6 +297,7 @@ func NewCorrelator(db *sql.DB, cfg CorrelatorConfig) *Correlator {
 		shutdownTimeout:        defaultShutdownTimeout,
 		outboxMaxAttempts:      cfg.OutboxMaxAttempts,
 		flappingCooldownWindow: cfg.FlappingCooldownWindow,
+		nodeTopology:           newNodeTopology(cfg.PrometheusURL, cfg.CircuitBreakerThreshold, cfg.CircuitBreakerReset),
 	}
 }
 
@@ -397,6 +400,10 @@ func (c *Correlator) processNextEvent(ctx context.Context) (processed, created b
 		return false, false, scanErr
 	}
 
+	node, topologyErr := observeNode(ctx, event, c.nodeTopology)
+	if topologyErr != nil {
+		log.Debug().Err(topologyErr).Str("event_id", event.ID).Msg("Node topology unavailable")
+	}
 	identity := eventIdentity(event)
 	candidate, matched, err := c.loadOpenIncidentByIdentity(ctx, tx, event.Environment, identity, event.Timestamp, event.Status == "firing")
 	if err != nil {
@@ -447,6 +454,13 @@ func (c *Correlator) processNextEvent(ctx context.Context) (processed, created b
 	_, execErr := tx.ExecContext(ctx, `INSERT INTO incident_events (incident_id,event_id,correlation_reason,policy_version,attached_at) VALUES ($1,$2,$3,$4,$5)`, incidentID, event.ID, reason, correlationVersion, now)
 	if execErr != nil {
 		return false, false, execErr
+	}
+	if node.node != "" {
+		_, execErr = tx.ExecContext(ctx, "SELECT record_incident_node_observation($1, $2, $3, $4, $5)",
+			incidentID, event.ID, node.cluster, node.node, node.source)
+		if execErr != nil {
+			return false, false, fmt.Errorf("record incident node observation: %w", execErr)
+		}
 	}
 	if err := recordCorrelationDecision(ctx, tx, event.ID, decisionForCorrelationReason(reason), incidentID, now); err != nil {
 		return false, false, err
